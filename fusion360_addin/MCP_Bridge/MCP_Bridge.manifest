@@ -1,0 +1,15 @@
+{
+    "autodeskProduct": "Fusion360",
+    "type": "addin",
+    "author": "MCP Team",
+    "description": {
+        "": "Fusion 360 MCP Bridge - HTTP API server for external MCP integration"
+    },
+    "supportedOS": "windows|mac|linux",
+    "editEnabled": true,
+    "id": "2a0c6b89-6d4c-4c5f-9a8b-7e6d5c4b3a29",
+    "name": {
+        "": "MCP Bridge"
+    },
+    "version": "1.0.0"
+}

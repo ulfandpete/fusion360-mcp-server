@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls:*)",
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "Bash(source:*)",
+      "Bash(python -m pytest tests/ --collect-only)",
+      "Bash(python -m pytest tests/unit/ -v)",
+      "Bash(python -m pytest tests/test_mcp_server.py::TestMCPServerStartup -v)",
+      "Bash(python -m pytest tests/test_mcp_server.py::TestMCPServerStartup::test_server_instance_creation -v)",
+      "Bash(python -m pytest tests/integration/test_fusion360_integration.py::TestFusion360APIIntegration::test_current_connection_check_behavior -v)",
+      "Bash(python -m pytest tests/ --tb=short -x --disable-warnings)",
+      "Bash(python -m pytest tests/unit/ --tb=short)",
+      "Bash(timeout:*)",
+      "Bash(python:*)",
+      "Bash(mkdir:*)"
+    ],
+    "deny": []
+  }
+}
