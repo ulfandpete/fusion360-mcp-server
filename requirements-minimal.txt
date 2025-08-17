@@ -1,0 +1,12 @@
+# Minimal requirements for Fusion 360 MCP Server
+# Core MCP functionality
+mcp>=1.12.0
+
+# HTTP requests for bridge communication  
+requests>=2.32.0
+
+# Process detection for Fusion 360
+psutil>=7.0.0
+
+# Type hints and data classes
+typing_extensions>=4.14.0
