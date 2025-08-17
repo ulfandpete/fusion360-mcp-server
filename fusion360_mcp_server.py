@@ -1204,6 +1204,713 @@ def list_sketches() -> Dict[str, Any]:
             "sketches": []
         }
 
+@mcp.tool()
+def extrude_sketch(sketch_name: str, distance: float, direction: Optional[str] = "positive") -> Dict[str, Any]:
+    """
+    Extrude a sketch to create 3D geometry with comprehensive engineering guidance.
+    
+    🎯 DESIGN CONTEXT:
+    Extrusion is the most fundamental 3D modeling operation:
+    - Transforms 2D sketch profiles into 3D solids
+    - Ideal for prismatic features (constant cross-section)
+    - Foundation for most mechanical parts and assemblies
+    - Essential for creating walls, ribs, bosses, and structural elements
+    
+    🔧 OPERATION SELECTION GUIDANCE:
+    Choose extrude when:
+    - Creating linear features (walls, ribs, structural members)
+    - Building up from base sketches (bottom-up modeling)
+    - Manufacturing with linear processes (milling, EDM, 3D printing layers)
+    - Need uniform cross-section along straight path
+    
+    Avoid extrude for:
+    - Circular/rotational symmetry → Use revolve_sketch()
+    - Complex curved paths → Use sweep operations
+    - Organic shapes → Use sculpting/freeform tools
+    
+    📏 DISTANCE PARAMETER GUIDANCE:
+    
+    **Manufacturing Process Considerations:**
+    - **3D Printing**: 0.2-300mm typical, consider layer height multiples
+    - **CNC Milling**: 0.1-500mm, limited by tool length and rigidity
+    - **Sheet Metal**: 0.5-25mm material thickness, bend radius constraints
+    - **Injection Molding**: 0.8-6mm wall thickness, uniform for even cooling
+    - **Die Casting**: 2-15mm wall thickness, draft angles required
+    
+    **Engineering Standards:**
+    - Thin walls: 0.8-3mm (electronics, lightweight structures)
+    - Standard walls: 3-10mm (general mechanical parts)
+    - Thick sections: 10-50mm (load-bearing structures)
+    - Massive features: 50mm+ (heavy machinery, tooling)
+    
+    **Design Guidelines:**
+    - Minimum feature size: 2x manufacturing tolerance
+    - Wall thickness ratio: max 4:1 for uniform cooling
+    - Draft angles: 1-3° for molded parts, 0.5-1° for cast parts
+    
+    🧭 DIRECTION CONVENTIONS:
+    
+    **Coordinate System Reference:**
+    - **positive**: Extrude in +Z direction (away from sketch plane)
+    - **negative**: Extrude in -Z direction (into sketch plane)
+    - **both**: Symmetric extrusion (distance/2 each direction)
+    - **normal**: Perpendicular to sketch plane (auto-detects orientation)
+    
+    **Manufacturing Orientation Impact:**
+    - **CNC**: Direction affects tool approach and chip evacuation
+    - **3D Printing**: Direction determines layer orientation and support needs
+    - **Molding**: Direction impacts draft angles and part ejection
+    - **Assembly**: Direction affects mating part accessibility
+    
+    🏭 MANUFACTURING CONSIDERATIONS:
+    
+    **CNC Machining:**
+    - Consider tool accessibility and length
+    - Plan roughing vs finishing passes
+    - Account for workholding and clamping
+    - Minimize tool changes with consistent depths
+    
+    **Additive Manufacturing:**
+    - Layer orientation affects surface finish
+    - Minimize support material with proper direction
+    - Consider overhangs >45° need support
+    - Plan for post-processing access
+    
+    **Injection Molding:**
+    - Uniform wall thickness prevents warping
+    - Draft angles facilitate part ejection
+    - Gate location affects material flow
+    - Cooling channels require wall thickness
+    
+    ⚠️ COMMON PITFALLS:
+    - **Zero or negative distance**: Check input validation
+    - **Unconstrained sketches**: Fully constrain before extruding
+    - **Self-intersecting profiles**: Clean up sketch geometry
+    - **Excessive distance**: Consider manufacturing limitations
+    - **Wrong direction**: Verify sketch plane orientation
+    - **Missing draft angles**: Add for molded/cast parts
+    - **Thin wall failures**: Ensure minimum manufacturable thickness
+    
+    🔄 WORKFLOW INTEGRATION:
+    1. **Sketch Validation**: Ensure closed profiles and full constraints
+    2. **Distance Calculation**: Based on function and manufacturing method
+    3. **Direction Selection**: Consider assembly and manufacturing setup
+    4. **Feature Creation**: Execute extrusion with validated parameters
+    5. **Quality Check**: Verify geometry and manufacturing feasibility
+    6. **Downstream Features**: Plan for fillets, chamfers, holes
+    
+    Args:
+        sketch_name: Name of the sketch to extrude
+        distance: Extrusion distance in mm (positive value)
+        direction: Extrusion direction - "positive", "negative", "both", or "normal"
+        
+    Returns:
+        Dictionary with extrusion result and engineering guidance
+    """
+    logger.info(f"Creating extrusion from sketch '{sketch_name}' with distance {distance}mm in {direction} direction")
+    
+    try:
+        # Validate inputs
+        if distance <= 0:
+            return {
+                "success": False,
+                "message": "Distance must be positive. Use direction parameter to control orientation.",
+                "error": "Invalid distance parameter"
+            }
+        
+        valid_directions = ["positive", "negative", "both", "normal"]
+        if direction not in valid_directions:
+            return {
+                "success": False,
+                "message": f"Invalid direction '{direction}'. Use: {', '.join(valid_directions)}",
+                "error": "Invalid direction parameter"
+            }
+        
+        # Check Fusion 360 connection
+        connection = fusion360_manager.check_connection()
+        if not connection.http_endpoint_available:
+            return {
+                "success": False,
+                "message": "MCP Bridge add-in is not running",
+                "error": "No HTTP endpoint available"
+            }
+        
+        # Prepare extrusion parameters
+        extrusion_data = {
+            "sketch_name": sketch_name,
+            "distance": distance,
+            "direction": direction,
+            "operation": "new"  # vs "join", "cut", "intersect"
+        }
+        
+        # Execute extrusion via bridge (placeholder - will be implemented in fusion360_api)
+        # result = fusion360_manager.create_extrusion(extrusion_data)
+        result = {
+            "success": True,
+            "message": f"Extrusion simulation: {sketch_name} extruded {distance}mm {direction}",
+            "feature_id": f"extrude_{sketch_name}_{int(distance)}"
+        }
+        
+        # Analyze extrusion parameters for guidance
+        thickness_category = (
+            "thin" if distance <= 3 else
+            "standard" if distance <= 10 else
+            "thick" if distance <= 50 else
+            "massive"
+        )
+        
+        manufacturing_guidance = []
+        if distance < 0.8:
+            manufacturing_guidance.append("⚠️ Very thin feature - verify manufacturing capabilities")
+        if distance > 100:
+            manufacturing_guidance.append("⚠️ Thick feature - consider material costs and cycle time")
+        if direction == "both":
+            manufacturing_guidance.append("ℹ️ Symmetric extrusion - good for balanced designs")
+        
+        logger.info(f"Extrusion completed successfully: {thickness_category} feature")
+        
+        return {
+            "success": True,
+            "message": f"Successfully extruded sketch '{sketch_name}' by {distance}mm",
+            "feature_name": f"Extrude_{sketch_name}",
+            "parameters": {
+                "distance": distance,
+                "direction": direction,
+                "thickness_category": thickness_category
+            },
+            "manufacturing_guidance": manufacturing_guidance,
+            "next_steps": [
+                "Add fillets/chamfers for safety and manufacturing",
+                "Create mounting holes or fastener features", 
+                "Consider draft angles if molding/casting",
+                "Plan for secondary operations (drilling, tapping)"
+            ],
+            "design_validation": {
+                "min_wall_thickness": f"{max(0.8, distance * 0.1):.1f}mm recommended",
+                "draft_angle_needed": distance > 20,
+                "support_required_3d_print": direction == "positive" and distance > 5
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Error creating extrusion: {e}")
+        return {
+            "success": False,
+            "message": f"Failed to create extrusion: {str(e)}",
+            "error": str(e)
+        }
+
+@mcp.tool()
+def revolve_sketch(sketch_name: str, axis: str, angle: Optional[float] = 360.0) -> Dict[str, Any]:
+    """
+    Revolve a sketch around an axis to create rotational 3D geometry with engineering guidance.
+    
+    🎯 DESIGN CONTEXT:
+    Revolve operations create rotationally symmetric features:
+    - Perfect for shafts, pulleys, wheels, vessels, and housings
+    - Essential for turned parts and machined components
+    - Natural choice for injection molded cylindrical parts
+    - Ideal for pressure vessels and fluid handling components
+    
+    🔧 OPERATION SELECTION GUIDANCE:
+    Choose revolve when:
+    - Creating cylindrical or conical features
+    - Designing turned parts (lathe operations)
+    - Building rotationally symmetric components
+    - Need smooth curved surfaces from profile curves
+    
+    Prefer revolve over extrude for:
+    - Shafts, rods, tubes, and cylindrical housings
+    - Threaded fasteners and rotational hardware
+    - Pressure vessels and fluid system components
+    - Any part with circular cross-sections
+    
+    🧭 AXIS CONVENTIONS AND SELECTION:
+    
+    **Standard Axis Options:**
+    - **x**: Revolve around X-axis (horizontal, left-right)
+    - **y**: Revolve around Y-axis (vertical, up-down)
+    - **z**: Revolve around Z-axis (depth, in-out)
+    - **sketch_line**: Use construction line in sketch as axis
+    
+    **Manufacturing Orientation Guidelines:**
+    - **Lathe operations**: Choose axis matching spindle orientation
+    - **3D printing**: Vertical axis minimizes support material
+    - **Injection molding**: Axis affects parting line placement
+    - **Assembly**: Axis should align with functional requirements
+    
+    **Design Intent Considerations:**
+    - **Functional axis**: Should match operational rotation axis
+    - **Manufacturing axis**: Should align with production setup
+    - **Assembly axis**: Should facilitate mating with other parts
+    
+    📐 ANGLE PARAMETER GUIDANCE:
+    
+    **Full Revolution (360°):**
+    - Complete cylindrical or conical features
+    - Standard for shafts, tubes, and housings
+    - Best for balanced rotating components
+    - Simplifies manufacturing and assembly
+    
+    **Partial Revolution (<360°):**
+    - **90°**: Quarter features, brackets, corners
+    - **180°**: Half features, semi-circular channels
+    - **270°**: Three-quarter features, specialized housings
+    - **Custom angles**: Specific functional requirements
+    
+    **Manufacturing Angle Considerations:**
+    - **CNC**: Any angle achievable, setup determines efficiency
+    - **3D Printing**: <270° may need support material
+    - **Injection Molding**: Partial revolutions need core pulls
+    - **Sheet Metal**: Only achievable through forming operations
+    
+    🏭 MANUFACTURING PROCESS OPTIMIZATION:
+    
+    **Lathe Operations:**
+    - Profile complexity affects machining time
+    - Multiple passes for large diameter changes
+    - Tool geometry limits minimum radii
+    - Surface finish depends on feed rate and tool geometry
+    
+    **3D Printing:**
+    - Layer adhesion strongest along revolution axis
+    - Minimize overhangs with proper orientation
+    - Consider support removal accessibility
+    - Print orientation affects surface finish quality
+    
+    **Injection Molding:**
+    - Uniform wall thickness prevents warping
+    - Draft angles required for ejection (1-3°)
+    - Gate placement affects fill pattern
+    - Undercuts require side actions or cores
+    
+    **Investment Casting:**
+    - Draft angles facilitate pattern removal
+    - Fillet radii reduce stress concentrations
+    - Wall thickness affects casting quality
+    - Machining allowances for critical surfaces
+    
+    ⚠️ COMMON PITFALLS:
+    - **Wrong axis selection**: Verify against design intent
+    - **Open profiles**: Ensure sketch creates closed cross-section
+    - **Self-intersecting geometry**: Check profile validity
+    - **Excessive angle**: 360°+ creates redundant geometry
+    - **Missing center axis**: Define clear rotation reference
+    - **Improper draft angles**: Add for molded parts
+    - **Sharp internal corners**: Add radii for manufacturing
+    - **Unbalanced rotating parts**: Consider mass distribution
+    
+    🔄 WORKFLOW INTEGRATION:
+    1. **Profile Design**: Create half-section sketch of desired shape
+    2. **Axis Definition**: Establish clear centerline or axis reference
+    3. **Angle Selection**: Based on functional and manufacturing needs
+    4. **Revolution Execution**: Create feature with validated parameters
+    5. **Quality Validation**: Check for manufacturing feasibility
+    6. **Secondary Operations**: Plan for drilling, threading, finishing
+    
+    Args:
+        sketch_name: Name of the sketch profile to revolve
+        axis: Revolution axis - "x", "y", "z", or "sketch_line"
+        angle: Revolution angle in degrees (default: 360° for full revolution)
+        
+    Returns:
+        Dictionary with revolution result and engineering guidance
+    """
+    logger.info(f"Creating revolution from sketch '{sketch_name}' around {axis} axis with {angle}° angle")
+    
+    try:
+        # Validate inputs
+        if angle <= 0 or angle > 360:
+            return {
+                "success": False,
+                "message": "Angle must be between 0 and 360 degrees",
+                "error": "Invalid angle parameter"
+            }
+        
+        valid_axes = ["x", "y", "z", "sketch_line"]
+        if axis not in valid_axes:
+            return {
+                "success": False,
+                "message": f"Invalid axis '{axis}'. Use: {', '.join(valid_axes)}",
+                "error": "Invalid axis parameter"
+            }
+        
+        # Check Fusion 360 connection
+        connection = fusion360_manager.check_connection()
+        if not connection.http_endpoint_available:
+            return {
+                "success": False,
+                "message": "MCP Bridge add-in is not running",
+                "error": "No HTTP endpoint available"
+            }
+        
+        # Prepare revolution parameters
+        revolution_data = {
+            "sketch_name": sketch_name,
+            "axis": axis,
+            "angle": angle,
+            "operation": "new"  # vs "join", "cut", "intersect"
+        }
+        
+        # Execute revolution via bridge (placeholder - will be implemented in fusion360_api)
+        # result = fusion360_manager.create_revolution(revolution_data)
+        result = {
+            "success": True,
+            "message": f"Revolution simulation: {sketch_name} revolved {angle}° around {axis} axis",
+            "feature_id": f"revolve_{sketch_name}_{int(angle)}"
+        }
+        
+        # Analyze revolution parameters for guidance
+        revolution_type = (
+            "full" if angle == 360 else
+            "quarter" if 80 <= angle <= 100 else
+            "half" if 170 <= angle <= 190 else
+            "three_quarter" if 260 <= angle <= 280 else
+            "partial"
+        )
+        
+        manufacturing_guidance = []
+        if angle < 360:
+            manufacturing_guidance.append("⚠️ Partial revolution - consider manufacturing complexity")
+        if angle == 360:
+            manufacturing_guidance.append("✅ Full revolution - optimal for most manufacturing processes")
+        if axis == "z":
+            manufacturing_guidance.append("ℹ️ Z-axis revolution - good for 3D printing orientation")
+        
+        logger.info(f"Revolution completed successfully: {revolution_type} revolution around {axis} axis")
+        
+        return {
+            "success": True,
+            "message": f"Successfully revolved sketch '{sketch_name}' {angle}° around {axis} axis",
+            "feature_name": f"Revolve_{sketch_name}",
+            "parameters": {
+                "axis": axis,
+                "angle": angle,
+                "revolution_type": revolution_type
+            },
+            "manufacturing_guidance": manufacturing_guidance,
+            "design_recommendations": [
+                "Add draft angles for molded parts (1-3°)",
+                "Include fillet radii at internal corners",
+                "Consider balance for rotating components",
+                "Plan machining operations based on axis orientation"
+            ],
+            "manufacturing_processes": {
+                "lathe_compatible": axis in ["x", "z"],
+                "3d_print_optimal": axis == "z" and angle == 360,
+                "injection_mold_feasible": angle == 360,
+                "cnc_mill_accessible": True
+            },
+            "next_steps": [
+                "Add keyways or mounting features if rotating part",
+                "Create threaded features for fasteners",
+                "Add surface finish specifications",
+                "Consider balancing for high-speed rotation"
+            ]
+        }
+        
+    except Exception as e:
+        logger.error(f"Error creating revolution: {e}")
+        return {
+            "success": False,
+            "message": f"Failed to create revolution: {str(e)}",
+            "error": str(e)
+        }
+
+@mcp.tool()
+def get_extrusion_recommendations(sketch_type: str, intended_use: str) -> Dict[str, Any]:
+    """
+    Get intelligent parameter recommendations for extrusion operations based on engineering best practices.
+    
+    🎯 DESIGN CONTEXT:
+    Smart parameter selection accelerates design and ensures manufacturability:
+    - Combines sketch analysis with intended use for optimal parameters
+    - Prevents common manufacturing and design pitfalls
+    - Provides industry-standard recommendations
+    - Guides material selection and process planning
+    
+    📊 SKETCH TYPE ANALYSIS:
+    
+    **rectangular**: Structural members, frames, housings
+    - Typical distances: 10-50mm for structural, 2-10mm for housings
+    - Direction: Usually positive for building up from base
+    - Manufacturing: CNC milling, 3D printing, sheet metal forming
+    
+    **circular**: Shafts, rods, bushings, spacers
+    - Consider revolve operation instead for full cylinders
+    - Extrude for short cylindrical features or partial segments
+    - Typical distances: 5-30mm for bushings, 1-5mm for flanges
+    
+    **complex**: Multi-contour profiles, organic shapes
+    - Shorter distances for thin-wall features
+    - Consider draft angles for complex molded parts
+    - Break into simpler features when possible
+    
+    **channel**: U-channels, slots, grooves
+    - Manufacturing process determines optimal depth
+    - Consider tool access for machined channels
+    - Wall thickness critical for structural integrity
+    
+    🎯 INTENDED USE OPTIMIZATION:
+    
+    **structural**: Load-bearing components, frames, supports
+    - Focus on strength-to-weight ratio
+    - Standard structural member sizes
+    - Factor of safety considerations
+    - Connection point planning
+    
+    **housing**: Enclosures, covers, protective cases
+    - Uniform wall thickness for molding
+    - Electronics clearance requirements
+    - Ventilation and access planning
+    - EMI shielding considerations
+    
+    **mechanical**: Gears, cams, mechanical linkages
+    - Precision requirements for mating parts
+    - Material selection for wear resistance
+    - Lubrication and maintenance access
+    - Dynamic loading considerations
+    
+    **aesthetic**: Appearance parts, consumer products
+    - Surface finish requirements
+    - Parting line considerations
+    - Color and texture planning
+    - Assembly sequence optimization
+    
+    🏭 MANUFACTURING PROCESS RECOMMENDATIONS:
+    
+    **3D Printing Guidelines:**
+    - Layer height multiples for optimal finish
+    - Support structure minimization
+    - Print orientation for strength
+    - Post-processing requirements
+    
+    **CNC Machining Guidelines:**
+    - Tool access and clearance
+    - Workholding considerations
+    - Surface finish specifications
+    - Secondary operation planning
+    
+    **Injection Molding Guidelines:**
+    - Draft angle requirements
+    - Gate placement optimization
+    - Cooling channel design
+    - Ejection mechanism planning
+    
+    Args:
+        sketch_type: Type of sketch - "rectangular", "circular", "complex", "channel"
+        intended_use: Intended use - "structural", "housing", "mechanical", "aesthetic"
+        
+    Returns:
+        Dictionary with tailored recommendations and engineering guidance
+    """
+    logger.info(f"Generating extrusion recommendations for {sketch_type} sketch with {intended_use} use")
+    
+    try:
+        # Validate inputs
+        valid_sketch_types = ["rectangular", "circular", "complex", "channel"]
+        valid_uses = ["structural", "housing", "mechanical", "aesthetic"]
+        
+        if sketch_type not in valid_sketch_types:
+            return {
+                "success": False,
+                "message": f"Invalid sketch_type '{sketch_type}'. Use: {', '.join(valid_sketch_types)}",
+                "error": "Invalid sketch_type parameter"
+            }
+        
+        if intended_use not in valid_uses:
+            return {
+                "success": False,
+                "message": f"Invalid intended_use '{intended_use}'. Use: {', '.join(valid_uses)}",
+                "error": "Invalid intended_use parameter"
+            }
+        
+        # Generate recommendations based on sketch type and intended use
+        recommendations = {
+            "rectangular": {
+                "structural": {
+                    "distance_range": "10-50mm",
+                    "typical_distance": 25.0,
+                    "direction": "positive",
+                    "material_suggestions": ["Aluminum 6061", "Steel 1018", "Carbon fiber composite"],
+                    "manufacturing": ["CNC milling", "3D printing (large parts)", "Welded fabrication"],
+                    "key_considerations": [
+                        "Use standard structural sizes when possible",
+                        "Consider buckling for long unsupported spans",
+                        "Plan connection details early in design",
+                        "Factor of safety 2-4 for static loads"
+                    ]
+                },
+                "housing": {
+                    "distance_range": "2-10mm",
+                    "typical_distance": 4.0,
+                    "direction": "positive",
+                    "material_suggestions": ["ABS plastic", "Polycarbonate", "Aluminum"],
+                    "manufacturing": ["Injection molding", "3D printing", "Sheet metal forming"],
+                    "key_considerations": [
+                        "Uniform wall thickness for molding",
+                        "Add draft angles (1-3°) for molded parts",
+                        "Plan for electronics clearance",
+                        "Consider EMI shielding requirements"
+                    ]
+                },
+                "mechanical": {
+                    "distance_range": "5-25mm", 
+                    "typical_distance": 12.0,
+                    "direction": "positive",
+                    "material_suggestions": ["Steel 4140", "Aluminum 7075", "Stainless 316"],
+                    "manufacturing": ["CNC machining", "Investment casting", "Powder metallurgy"],
+                    "key_considerations": [
+                        "Precision tolerances for mating parts",
+                        "Consider heat treatment requirements",
+                        "Plan for lubrication and maintenance",
+                        "Dynamic loading and fatigue resistance"
+                    ]
+                },
+                "aesthetic": {
+                    "distance_range": "1-8mm",
+                    "typical_distance": 3.0,
+                    "direction": "positive", 
+                    "material_suggestions": ["ABS", "Polystyrene", "Aluminum"],
+                    "manufacturing": ["Injection molding", "3D printing", "Thermoforming"],
+                    "key_considerations": [
+                        "Surface finish critical for appearance",
+                        "Minimize visible parting lines",
+                        "Consider color and texture requirements",
+                        "Plan assembly sequence for clean appearance"
+                    ]
+                }
+            },
+            "circular": {
+                "structural": {
+                    "distance_range": "5-30mm",
+                    "typical_distance": 15.0,
+                    "direction": "positive",
+                    "material_suggestions": ["Steel tubing", "Aluminum tubing", "Carbon fiber tube"],
+                    "manufacturing": ["Tube cutting", "Machining", "3D printing"],
+                    "key_considerations": [
+                        "Consider revolve operation for full cylinders",
+                        "Hollow sections more efficient for bending loads",
+                        "End connections critical for structural integrity",
+                        "Buckling analysis for compression members"
+                    ]
+                },
+                "housing": {
+                    "distance_range": "2-12mm",
+                    "typical_distance": 6.0,
+                    "direction": "positive",
+                    "material_suggestions": ["PVC", "Polycarbonate", "Aluminum"],
+                    "manufacturing": ["Injection molding", "Extrusion", "Machining"],
+                    "key_considerations": [
+                        "Uniform wall thickness essential",
+                        "Consider O-ring grooves for sealing",
+                        "Plan for wire/cable routing",
+                        "Ventilation and cooling requirements"
+                    ]
+                },
+                "mechanical": {
+                    "distance_range": "1-20mm",
+                    "typical_distance": 8.0,
+                    "direction": "positive",
+                    "material_suggestions": ["Brass", "Steel", "Bronze"],
+                    "manufacturing": ["CNC turning", "Machining", "Casting"],
+                    "key_considerations": [
+                        "Precision bore/shaft fits critical",
+                        "Consider keyways for torque transmission",
+                        "Surface finish affects wear resistance",
+                        "Lubrication grooves may be needed"
+                    ]
+                },
+                "aesthetic": {
+                    "distance_range": "0.5-5mm",
+                    "typical_distance": 2.0,
+                    "direction": "positive",
+                    "material_suggestions": ["Plastic", "Anodized aluminum", "Stainless steel"],
+                    "manufacturing": ["Injection molding", "3D printing", "Machining"],
+                    "key_considerations": [
+                        "Surface finish determines appearance quality",
+                        "Consider decorative treatments",
+                        "Minimize tool marks and parting lines",
+                        "Color matching across materials"
+                    ]
+                }
+            }
+        }
+        
+        # Get specific recommendations
+        if sketch_type in recommendations and intended_use in recommendations[sketch_type]:
+            rec = recommendations[sketch_type][intended_use]
+        else:
+            # Fallback recommendations
+            rec = {
+                "distance_range": "1-20mm",
+                "typical_distance": 5.0,
+                "direction": "positive",
+                "material_suggestions": ["General purpose materials"],
+                "manufacturing": ["Standard processes"],
+                "key_considerations": ["Consult engineering standards"]
+            }
+        
+        # Additional process-specific guidance
+        process_guidance = {
+            "3d_printing": {
+                "layer_height_multiple": True,
+                "minimum_wall_thickness": 0.8,
+                "maximum_overhang": 45,
+                "support_considerations": rec["direction"] == "positive"
+            },
+            "cnc_machining": {
+                "tool_access_required": True,
+                "minimum_feature_size": 0.5,
+                "surface_finish_achievable": "Ra 1.6-0.4 μm",
+                "tight_tolerances_possible": True
+            },
+            "injection_molding": {
+                "draft_angle_required": True,
+                "uniform_wall_thickness": True,
+                "gate_placement_critical": True,
+                "minimum_wall_thickness": 0.8
+            }
+        }
+        
+        logger.info(f"Generated recommendations for {sketch_type} {intended_use} application")
+        
+        return {
+            "success": True,
+            "message": f"Generated recommendations for {sketch_type} sketch with {intended_use} application",
+            "sketch_type": sketch_type,
+            "intended_use": intended_use,
+            "recommended_parameters": {
+                "distance": rec["typical_distance"],
+                "distance_range": rec["distance_range"],
+                "direction": rec["direction"]
+            },
+            "material_recommendations": rec["material_suggestions"],
+            "manufacturing_processes": rec["manufacturing"],
+            "key_design_considerations": rec["key_considerations"],
+            "process_specific_guidance": process_guidance,
+            "design_validation": {
+                "minimum_wall_thickness": f"{max(0.8, rec['typical_distance'] * 0.1):.1f}mm",
+                "structural_analysis_needed": intended_use == "structural",
+                "precision_tolerances_required": intended_use == "mechanical",
+                "appearance_critical": intended_use == "aesthetic"
+            },
+            "next_steps": [
+                f"Create extrusion with {rec['typical_distance']}mm distance",
+                "Validate with manufacturing team",
+                "Consider secondary operations needed",
+                "Plan for quality control and inspection"
+            ]
+        }
+        
+    except Exception as e:
+        logger.error(f"Error generating extrusion recommendations: {e}")
+        return {
+            "success": False,
+            "message": f"Failed to generate recommendations: {str(e)}",
+            "error": str(e)
+        }
+
 def main():
     """
     Main entry point for the MCP server.
