@@ -7,13 +7,129 @@ to interact with Fusion 360's CAD/CAM functionality.
 """
 
 import logging
+import time
+import json
+import traceback
 from typing import Any, Dict, List, Optional
 from mcp.server.fastmcp import FastMCP
 from fusion360_api import Fusion360Manager
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
+# Configure comprehensive logging
+# Add both console and file logging
+log_formatter = logging.Formatter(
+    '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
+
+# Console handler (for startup logs)
+console_handler = logging.StreamHandler()
+console_handler.setFormatter(log_formatter)
+console_handler.setLevel(logging.INFO)
+
+# File handler (for runtime logs during MCP communication)
+file_handler = logging.FileHandler('fusion360_mcp_server.log')
+file_handler.setFormatter(log_formatter)
+file_handler.setLevel(logging.DEBUG)
+
+# Configure root logger
+root_logger = logging.getLogger()
+root_logger.setLevel(logging.DEBUG)
+root_logger.addHandler(console_handler)
+root_logger.addHandler(file_handler)
+
 logger = logging.getLogger(__name__)
+
+# Create specialized loggers for different components
+request_logger = logging.getLogger(f"{__name__}.requests")
+response_logger = logging.getLogger(f"{__name__}.responses")
+bridge_logger = logging.getLogger(f"{__name__}.bridge")
+timing_logger = logging.getLogger(f"{__name__}.timing")
+error_logger = logging.getLogger(f"{__name__}.errors")
+
+def log_tool_call(tool_name: str, **kwargs):
+    """Log MCP tool call with parameters"""
+    request_logger.info(f"🔵 TOOL CALL: {tool_name}")
+    if kwargs:
+        request_logger.info(f"📥 PARAMETERS: {json.dumps(kwargs, indent=2, default=str)}")
+    else:
+        request_logger.info("📥 PARAMETERS: None")
+
+def log_tool_response(tool_name: str, success: bool, response: Any, duration: float):
+    """Log MCP tool response"""
+    status = "✅ SUCCESS" if success else "❌ FAILURE"
+    response_logger.info(f"🔴 TOOL RESPONSE: {tool_name} - {status}")
+    timing_logger.info(f"⏱️ DURATION: {tool_name} took {duration:.3f}s")
+    
+    if isinstance(response, dict):
+        # Log summary for dict responses
+        if 'success' in response:
+            response_logger.info(f"📤 RESULT: success={response.get('success')}, message='{response.get('message', 'N/A')}'")
+        else:
+            response_logger.info(f"📤 RESULT: {json.dumps(response, indent=2, default=str)[:200]}...")
+    else:
+        response_logger.info(f"📤 RESULT: {str(response)[:200]}...")
+
+def log_bridge_request(method: str, url: str, data: Any = None):
+    """Log HTTP request to Fusion 360 bridge"""
+    bridge_logger.info(f"🌐 BRIDGE REQUEST: {method} {url}")
+    if data:
+        bridge_logger.info(f"📡 REQUEST DATA: {json.dumps(data, indent=2, default=str)}")
+
+def log_bridge_response(url: str, status_code: int, response_data: Any = None, duration: float = 0):
+    """Log HTTP response from Fusion 360 bridge"""
+    status = "✅ SUCCESS" if 200 <= status_code < 300 else "❌ FAILURE"
+    bridge_logger.info(f"🌐 BRIDGE RESPONSE: {url} - {status_code} {status}")
+    timing_logger.info(f"⏱️ BRIDGE DURATION: {url} took {duration:.3f}s")
+    if response_data:
+        bridge_logger.info(f"📡 RESPONSE DATA: {json.dumps(response_data, indent=2, default=str)[:500]}...")
+
+def log_error(tool_name: str, error: Exception, **context):
+    """Log detailed error information"""
+    error_logger.error(f"💥 ERROR in {tool_name}: {str(error)}")
+    error_logger.error(f"🔍 ERROR TYPE: {type(error).__name__}")
+    if context:
+        error_logger.error(f"🔍 CONTEXT: {json.dumps(context, indent=2, default=str)}")
+    error_logger.error(f"📚 STACK TRACE:\n{traceback.format_exc()}")
+
+def tool_with_logging(func):
+    """Decorator to add comprehensive logging to MCP tools"""
+    def wrapper(*args, **kwargs):
+        tool_name = func.__name__
+        start_time = time.time()
+        
+        # Log the tool call
+        log_tool_call(tool_name, **kwargs)
+        
+        try:
+            # Execute the tool
+            result = func(*args, **kwargs)
+            duration = time.time() - start_time
+            
+            # Determine success based on result
+            success = True
+            if isinstance(result, dict) and 'success' in result:
+                success = result['success']
+            
+            # Log the response
+            log_tool_response(tool_name, success, result, duration)
+            
+            return result
+            
+        except Exception as e:
+            duration = time.time() - start_time
+            
+            # Log the error
+            log_error(tool_name, e, args=args, kwargs=kwargs)
+            log_tool_response(tool_name, False, str(e), duration)
+            
+            # Return error response
+            return {
+                "success": False,
+                "message": f"Tool '{tool_name}' failed: {str(e)}",
+                "error": str(e)
+            }
+    
+    return wrapper
 
 # Create the MCP server
 mcp = FastMCP("fusion360-mcp-server")
@@ -22,6 +138,7 @@ mcp = FastMCP("fusion360-mcp-server")
 fusion360_manager = Fusion360Manager()
 
 @mcp.tool()
+@tool_with_logging
 def hello(name: Optional[str] = None) -> str:
     """
     A simple hello tool to test the MCP connection.
@@ -40,6 +157,37 @@ def hello(name: Optional[str] = None) -> str:
     return message
 
 @mcp.tool()
+@tool_with_logging
+def debug_test() -> Dict[str, Any]:
+    """
+    Test basic Fusion 360 API connectivity and bridge functionality.
+    
+    This is a diagnostic tool to verify:
+    - Bridge is responding
+    - Fusion 360 API is accessible
+    - Active document/design status
+    
+    Returns:
+        Dictionary with debug information and connectivity status
+    """
+    logger.info("Running Fusion 360 debug test...")
+    
+    try:
+        # Test bridge connectivity
+        result = fusion360_manager.debug_test()
+        logger.info(f"Debug test result: {result.get('success', 'unknown')}")
+        return result
+        
+    except Exception as e:
+        logger.error(f"Debug test failed: {e}")
+        return {
+            "success": False,
+            "message": f"Debug test failed: {str(e)}",
+            "error": str(e)
+        }
+
+@mcp.tool()
+@tool_with_logging
 def get_server_info() -> Dict[str, Any]:
     """
     Get information about the Fusion 360 MCP server.
@@ -65,6 +213,7 @@ def get_server_info() -> Dict[str, Any]:
     return info
 
 @mcp.tool()
+@tool_with_logging
 def check_fusion360_connection() -> Dict[str, Any]:
     """
     Check if Fusion 360 is accessible and running.
@@ -218,6 +367,7 @@ def get_fusion360_status() -> Dict[str, Any]:
 
 
 @mcp.tool()
+@tool_with_logging
 def create_fusion360_cube(size: Optional[float] = 5.0, name: Optional[str] = "MCP_Cube") -> Dict[str, Any]:
     """
     Create a parametric cube in Fusion 360 with comprehensive design guidance.
@@ -733,6 +883,39 @@ def sketch_rectangle(sketch_name: str, corner1: List[float], corner2: List[float
                 "recommendations": ["Increase rectangle size", "Check coordinate units"]
             }
         
+        # Check Fusion 360 connection
+        connection = fusion360_manager.check_connection()
+        if not connection.http_endpoint_available:
+            return {
+                "success": False,
+                "message": "MCP Bridge add-in is not running",
+                "error": "No HTTP endpoint available"
+            }
+        
+        # Call the bridge to actually add the rectangle
+        try:
+            bridge_data = {
+                "sketch_name": sketch_name,
+                "corner1": corner1,
+                "corner2": corner2
+            }
+            bridge_result = fusion360_manager.send_command_to_fusion360("/sketch/rectangle", "POST", bridge_data)
+            
+            # Check if bridge call was successful
+            if not bridge_result.get("success", False):
+                return {
+                    "success": False,
+                    "message": bridge_result.get("message", "Failed to add rectangle"),
+                    "error": bridge_result.get("error", "Bridge operation failed")
+                }
+            
+        except Exception as bridge_error:
+            return {
+                "success": False,
+                "message": f"Bridge communication failed: {str(bridge_error)}",
+                "error": str(bridge_error)
+            }
+        
         # Engineering feedback based on size
         size_category = "unknown"
         manufacturing_notes = []
@@ -750,10 +933,11 @@ def sketch_rectangle(sketch_name: str, corner1: List[float], corner2: List[float
             size_category = "large"
             manufacturing_notes = ["Check machine capacity", "May require material joining"]
         
-        # For now, return success with guidance (bridge implementation would handle actual geometry)
+        # Return success with both bridge response and engineering guidance
         return {
             "success": True,
             "message": f"Rectangle added to sketch '{sketch_name}'",
+            "bridge_response": bridge_result.get("geometry_info", {}),
             "rectangle_info": {
                 "sketch": sketch_name,
                 "corner1": corner1,
@@ -887,6 +1071,39 @@ def sketch_circle(sketch_name: str, center: List[float], radius: float) -> Dict[
                 standard_fastener = fastener
                 break
         
+        # Check Fusion 360 connection
+        connection = fusion360_manager.check_connection()
+        if not connection.http_endpoint_available:
+            return {
+                "success": False,
+                "message": "MCP Bridge add-in is not running",
+                "error": "No HTTP endpoint available"
+            }
+        
+        # Call the bridge to actually add the circle
+        try:
+            bridge_data = {
+                "sketch_name": sketch_name,
+                "center": center,
+                "radius": radius
+            }
+            bridge_result = fusion360_manager.send_command_to_fusion360("/sketch/circle", "POST", bridge_data)
+            
+            # Check if bridge call was successful
+            if not bridge_result.get("success", False):
+                return {
+                    "success": False,
+                    "message": bridge_result.get("message", "Failed to add circle"),
+                    "error": bridge_result.get("error", "Bridge operation failed")
+                }
+            
+        except Exception as bridge_error:
+            return {
+                "success": False,
+                "message": f"Bridge communication failed: {str(bridge_error)}",
+                "error": str(bridge_error)
+            }
+        
         # Size classification and manufacturing guidance
         if diameter < 0.5:
             hole_type = "micro"
@@ -904,6 +1121,7 @@ def sketch_circle(sketch_name: str, center: List[float], radius: float) -> Dict[
         return {
             "success": True,
             "message": f"Circle added to sketch '{sketch_name}'",
+            "bridge_response": bridge_result.get("geometry_info", {}),
             "circle_info": {
                 "sketch": sketch_name,
                 "center": center,
@@ -1010,41 +1228,57 @@ def finish_sketch(sketch_name: str) -> Dict[str, Any]:
     logger.info(f"Finishing sketch: {sketch_name}")
     
     try:
-        # For now, return success with comprehensive guidance
-        # In actual implementation, this would validate and finish the sketch
+        # Check if bridge is available
+        if not fusion360_manager.is_fusion360_running():
+            return {
+                "success": False,
+                "message": "Fusion 360 is not running",
+                "error": "Fusion 360 process not detected"
+            }
         
-        return {
-            "success": True,
-            "message": f"Sketch '{sketch_name}' finished and ready for 3D operations",
-            "sketch_status": {
-                "name": sketch_name,
-                "state": "finished",
-                "ready_for_3d": True
-            },
-            "next_operations": {
-                "extrude": {
-                    "description": "Create solid/cut features by linear extension",
-                    "typical_uses": ["Brackets", "Housings", "Mounting bosses"],
-                    "parameters": ["Distance", "Direction", "Taper angle"]
+        connection = fusion360_manager.check_connection()
+        if not connection.http_endpoint_available:
+            return {
+                "success": False,
+                "message": "MCP Bridge add-in is not running",
+                "error": "No HTTP endpoint available"
+            }
+        
+        # Finish the sketch via bridge
+        data = {"sketch_name": sketch_name}
+        result = fusion360_manager.send_command_to_fusion360("/sketch/finish", "POST", data)
+        
+        # Enhance result with design guidance
+        if result.get("success", False):
+            # Add comprehensive guidance to bridge response
+            result.update({
+                "next_operations": {
+                    "extrude": {
+                        "description": "Create solid/cut features by linear extension",
+                        "typical_uses": ["Brackets", "Housings", "Mounting bosses"],
+                        "parameters": ["Distance", "Direction", "Taper angle"]
+                    },
+                    "revolve": {
+                        "description": "Create cylindrical features by rotation",
+                        "typical_uses": ["Shafts", "Pulleys", "Turned parts"],
+                        "parameters": ["Axis", "Angle", "Revolution type"]
+                    },
+                    "sweep": {
+                        "description": "Create complex shapes along 3D paths", 
+                        "typical_uses": ["Tubes", "Rails", "Complex brackets"],
+                        "parameters": ["Path", "Guide curves", "Twist"]
+                    }
                 },
-                "revolve": {
-                    "description": "Create cylindrical features by rotation",
-                    "typical_uses": ["Shafts", "Pulleys", "Turned parts"],
-                    "parameters": ["Axis", "Angle", "Revolution type"]
-                },
-                "sweep": {
-                    "description": "Create complex shapes along 3D paths", 
-                    "typical_uses": ["Tubes", "Rails", "Complex brackets"],
-                    "parameters": ["Path", "Guide curves", "Twist"]
-                }
-            },
-            "design_validation": [
-                "Verify all geometry is fully constrained",
-                "Check for closed profiles if creating solids",
-                "Ensure sketch plane aligns with manufacturing orientation",
-                "Consider draft angles for manufacturing process"
-            ]
-        }
+                "design_validation": [
+                    "Verify all geometry is fully constrained",
+                    "Check for closed profiles if creating solids",
+                    "Ensure sketch plane aligns with manufacturing orientation",
+                    "Consider draft angles for manufacturing process"
+                ]
+            })
+        
+        logger.info(f"Finish sketch result: {result.get('success', 'unknown')}")
+        return result
         
     except Exception as e:
         logger.error(f"Error finishing sketch: {e}")
@@ -1343,13 +1577,16 @@ def extrude_sketch(sketch_name: str, distance: float, direction: Optional[str] =
             "operation": "new"  # vs "join", "cut", "intersect"
         }
         
-        # Execute extrusion via bridge (placeholder - will be implemented in fusion360_api)
-        # result = fusion360_manager.create_extrusion(extrusion_data)
-        result = {
-            "success": True,
-            "message": f"Extrusion simulation: {sketch_name} extruded {distance}mm {direction}",
-            "feature_id": f"extrude_{sketch_name}_{int(distance)}"
-        }
+        # Execute extrusion via bridge
+        bridge_result = fusion360_manager.create_extrusion(sketch_name, distance, direction, extrusion_data.get("operation", "new"))
+        
+        # Check if bridge call was successful
+        if not bridge_result.get("success", False):
+            return {
+                "success": False,
+                "message": bridge_result.get("message", "Extrusion failed"),
+                "error": bridge_result.get("error", "Unknown bridge error")
+            }
         
         # Analyze extrusion parameters for guidance
         thickness_category = (
@@ -1372,7 +1609,8 @@ def extrude_sketch(sketch_name: str, distance: float, direction: Optional[str] =
         return {
             "success": True,
             "message": f"Successfully extruded sketch '{sketch_name}' by {distance}mm",
-            "feature_name": f"Extrude_{sketch_name}",
+            "feature_name": bridge_result.get("feature_info", {}).get("name", f"Extrude_{sketch_name}"),
+            "bridge_response": bridge_result.get("feature_info", {}),
             "parameters": {
                 "distance": distance,
                 "direction": direction,
@@ -1912,6 +2150,7 @@ def get_extrusion_recommendations(sketch_type: str, intended_use: str) -> Dict[s
         }
 
 @mcp.tool()
+@tool_with_logging
 def boolean_union(target_bodies: List[str], tool_bodies: List[str], keep_tools: Optional[bool] = False) -> Dict[str, Any]:
     """
     Combine multiple bodies into one using boolean union operation with comprehensive engineering guidance.
@@ -2083,13 +2322,24 @@ def boolean_union(target_bodies: List[str], tool_bodies: List[str], keep_tools: 
             "keep_tools": keep_tools
         }
         
-        # Execute union via bridge (placeholder - will be implemented in fusion360_api)
-        # result = fusion360_manager.boolean_operation(union_data)
-        result = {
-            "success": True,
-            "message": f"Union simulation: {len(tool_bodies)} tool bodies unioned with {len(target_bodies)} targets",
-            "operation_id": f"union_{len(target_bodies)}_{len(tool_bodies)}"
-        }
+        # Execute union via bridge
+        try:
+            bridge_result = fusion360_manager.send_command_to_fusion360("/boolean/union", "POST", union_data)
+            
+            # Check if bridge call was successful
+            if not bridge_result.get("success", False):
+                return {
+                    "success": False,
+                    "message": bridge_result.get("message", "Boolean union failed"),
+                    "error": bridge_result.get("error", "Bridge operation failed")
+                }
+                
+        except Exception as bridge_error:
+            return {
+                "success": False,
+                "message": f"Bridge communication failed: {str(bridge_error)}",
+                "error": str(bridge_error)
+            }
         
         # Analyze operation for guidance
         complexity_level = (
@@ -3126,16 +3376,8 @@ def list_bodies() -> Dict[str, Any]:
                 "error": "No HTTP endpoint available"
             }
         
-        # Get bodies from bridge (placeholder - will be implemented in fusion360_api)
-        # result = fusion360_manager.list_bodies()
-        result = {
-            "success": True,
-            "bodies": [
-                {"name": "Base_Body", "volume": 5000.0, "surface_area": 1200.0, "material": "Aluminum", "visible": True},
-                {"name": "Mounting_Boss", "volume": 50.0, "surface_area": 180.0, "material": "Aluminum", "visible": True},
-                {"name": "Lightening_Hole_Tool", "volume": 100.0, "surface_area": 220.0, "material": "None", "visible": False}
-            ]
-        }
+        # Get bodies from bridge
+        result = fusion360_manager.list_bodies()
         
         bodies = result.get("bodies", [])
         
@@ -3358,28 +3600,8 @@ def get_body_info(body_name: str) -> Dict[str, Any]:
                 "error": "No HTTP endpoint available"
             }
         
-        # Get detailed body information from bridge (placeholder)
-        # result = fusion360_manager.get_body_info(body_name)
-        result = {
-            "success": True,
-            "body": {
-                "name": body_name,
-                "volume": 2500.0,  # cm³
-                "surface_area": 850.0,  # cm²
-                "mass": 6.75,  # kg (assuming aluminum density)
-                "bounding_box": {
-                    "length": 150.0,  # mm
-                    "width": 100.0,   # mm
-                    "height": 75.0    # mm
-                },
-                "center_of_mass": [75.0, 50.0, 37.5],  # mm from origin
-                "material": "Aluminum 6061",
-                "visible": True,
-                "feature_count": 8,
-                "face_count": 24,
-                "edge_count": 36
-            }
-        }
+        # Get detailed body information from bridge
+        result = fusion360_manager.get_body_info(body_name)
         
         if not result.get("success"):
             return {
@@ -3692,14 +3914,12 @@ def combine_bodies(bodies: List[str], operation: Optional[str] = "auto") -> Dict
                 "error": "No HTTP endpoint available"
             }
         
-        # Get body information for analysis (placeholder)
-        # body_data = fusion360_manager.analyze_bodies_for_combination(bodies)
+        # For auto-detection, use simplified analysis based on body count and operation logic
+        # In production, this would query actual body properties from Fusion 360
         body_data = {
-            "bodies": [
-                {"name": bodies[0], "volume": 1000.0, "bbox": [100, 80, 50], "position": [0, 0, 0]},
-                {"name": bodies[1], "volume": 200.0, "bbox": [20, 20, 30], "position": [40, 30, 10]},
-            ],
-            "overlaps": [{"body1": bodies[0], "body2": bodies[1], "overlap_percentage": 15.0}]
+            "bodies": [{"name": name, "volume": 1000.0 / (i+1), "bbox": [100-i*10, 80-i*5, 50]} for i, name in enumerate(bodies)],
+            "overlaps": [{"body1": bodies[i], "body2": bodies[j], "overlap_percentage": 20.0} 
+                        for i in range(len(bodies)) for j in range(i+1, len(bodies))]
         }
         
         # Auto-detection logic
@@ -3764,13 +3984,31 @@ def combine_bodies(bodies: List[str], operation: Optional[str] = "auto") -> Dict
                 "keep_tools": True  # Keep for analysis
             }
         
-        # Execute the combination operation (placeholder)
-        # result = fusion360_manager.execute_combination(operation, operation_params)
-        result = {
-            "success": True,
-            "message": f"Combination simulation: {operation} of {len(bodies)} bodies",
-            "operation_id": f"combine_{operation}_{len(bodies)}"
-        }
+        # Execute the combination operation using existing boolean functions
+        if operation == "union":
+            result = boolean_union(
+                target_bodies=operation_params["target_bodies"],
+                tool_bodies=operation_params["tool_bodies"],
+                keep_tools=operation_params["keep_tools"]
+            )
+        elif operation == "subtract":
+            result = boolean_subtract(
+                target_bodies=operation_params["target_bodies"],
+                tool_bodies=operation_params["tool_bodies"],
+                keep_tools=operation_params["keep_tools"]
+            )
+        elif operation == "intersect":
+            result = boolean_intersect(
+                target_bodies=operation_params["target_bodies"],
+                tool_bodies=operation_params["tool_bodies"],
+                keep_tools=operation_params["keep_tools"]
+            )
+        else:
+            result = {
+                "success": False,
+                "message": f"Unknown operation: {operation}",
+                "error": f"Invalid operation: {operation}"
+            }
         
         # Analyze combination characteristics
         combination_complexity = (
@@ -3880,6 +4118,7 @@ def combine_bodies(bodies: List[str], operation: Optional[str] = "auto") -> Dict
         }
 
 @mcp.tool()
+@tool_with_logging
 def create_fillet(edges: List[str], radius: float, fillet_type: Optional[str] = "constant") -> Dict[str, Any]:
     """
     Round edges for manufacturing and aesthetics with comprehensive engineering guidance.
@@ -5159,24 +5398,58 @@ def main():
     """
     Main entry point for the MCP server.
     """
-    logger.info("Starting Fusion 360 MCP Server...")
+    logger.info("🚀 STARTING Fusion 360 MCP Server...")
+    logger.info("=" * 60)
     
     try:
-        # In a real implementation, you might want to add startup checks here
-        # such as verifying Fusion 360 installation, API credentials, etc.
-        logger.info("Fusion 360 MCP Server initialized successfully")
-        logger.info("Server ready to accept MCP connections...")
+        # Log server configuration
+        logger.info("📋 SERVER CONFIGURATION:")
+        # Access tools through the internal tool manager
+        tool_names = list(mcp._tool_manager._tools.keys()) if hasattr(mcp, '_tool_manager') else []
+        logger.info(f"   • Total Tools Available: {len(tool_names)}")
+        logger.info(f"   • Fusion 360 Manager: {type(fusion360_manager).__name__}")
+        logger.info(f"   • Logging Level: {logging.getLogger().level}")
+        logger.info(f"   • Bridge Ports: {fusion360_manager.default_http_ports}")
+        logger.info("=" * 60)
+        
+        # Log available tool categories
+        logger.info("🛠️ AVAILABLE TOOL CATEGORIES:")
+        
+        categories = {
+            "Basic": [name for name in tool_names if name in ["hello", "get_server_info"]],
+            "Connection": [name for name in tool_names if "connection" in name or "status" in name],
+            "Sketching": [name for name in tool_names if "sketch" in name],
+            "3D Modeling": [name for name in tool_names if any(word in name for word in ["extrude", "revolve", "cube"])],
+            "Boolean": [name for name in tool_names if "boolean" in name or name in ["combine_bodies", "list_bodies", "get_body_info"]],
+            "Finishing": [name for name in tool_names if any(word in name for word in ["fillet", "chamfer", "edge"])]
+        }
+        
+        for category, tools in categories.items():
+            if tools:
+                logger.info(f"   • {category}: {len(tools)} tools")
+        
+        logger.info("=" * 60)
+        logger.info("✅ Fusion 360 MCP Server initialized successfully")
+        logger.info("🔌 Server ready to accept MCP connections from Claude Desktop...")
+        logger.info("📡 Bridge communication logging enabled")
+        logger.info("⏱️ Request timing logging enabled")
+        logger.info("=" * 60)
         
         # Start the FastMCP server - this will block and wait for connections
-        # Default: stdio transport (for local use)
+        # Default: stdio transport (for local use with Claude Desktop)
         mcp.run()
         
         # Alternative: HTTP transport (uncomment for network access)
         # mcp.run(transport="streamable-http", host="127.0.0.1", port=8000)
         
+    except KeyboardInterrupt:
+        logger.info("🛑 Server shutdown requested by user")
     except Exception as e:
-        logger.error(f"Failed to start Fusion 360 MCP Server: {e}")
+        error_logger.error(f"💥 FAILED TO START Fusion 360 MCP Server: {e}")
+        error_logger.error(f"📚 STACK TRACE:\n{traceback.format_exc()}")
         raise
+    finally:
+        logger.info("🔚 Fusion 360 MCP Server stopped")
 
 if __name__ == "__main__":
     main()

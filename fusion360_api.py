@@ -13,10 +13,16 @@ import requests
 import subprocess
 import socket
 import re
+import time
+import json
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List
 
 logger = logging.getLogger(__name__)
+
+# Create specialized bridge logger
+bridge_logger = logging.getLogger(f"{__name__}.bridge")
+timing_logger = logging.getLogger(f"{__name__}.timing")
 
 
 @dataclass
@@ -492,6 +498,11 @@ class Fusion360Manager:
         Returns:
             Response dictionary from Fusion 360
         """
+        # Log the bridge command attempt
+        bridge_logger.info(f"🚀 BRIDGE COMMAND: {method} {endpoint}")
+        if data:
+            bridge_logger.info(f"📡 REQUEST DATA: {json.dumps(data, indent=2, default=str)}")
+        
         if port:
             ports_to_try = [port]
         else:
@@ -499,6 +510,7 @@ class Fusion360Manager:
         
         last_error = None
         attempted_urls = []
+        overall_start_time = time.time()
         
         # Try each port on each host
         for test_port in ports_to_try:
@@ -507,6 +519,10 @@ class Fusion360Manager:
                     url = f"http://{host}:{test_port}{endpoint}"
                     attempted_urls.append(url)
                     
+                    # Log the specific URL attempt
+                    bridge_logger.info(f"🌐 TRYING: {method} {url}")
+                    request_start_time = time.time()
+                    
                     if method.upper() == "GET":
                         response = requests.get(url, timeout=5.0)
                     elif method.upper() == "POST":
@@ -514,17 +530,43 @@ class Fusion360Manager:
                     else:
                         raise ValueError(f"Unsupported HTTP method: {method}")
                     
+                    request_duration = time.time() - request_start_time
                     response.raise_for_status()
-                    logger.info(f"Successfully connected to Fusion 360 bridge at {url}")
-                    return response.json()
+                    
+                    # Log successful response
+                    bridge_logger.info(f"✅ BRIDGE SUCCESS: {url} - HTTP {response.status_code}")
+                    timing_logger.info(f"⏱️ BRIDGE REQUEST: {url} took {request_duration:.3f}s")
+                    
+                    try:
+                        response_data = response.json()
+                        bridge_logger.info(f"📡 RESPONSE DATA: {json.dumps(response_data, indent=2, default=str)[:500]}...")
+                        
+                        overall_duration = time.time() - overall_start_time
+                        timing_logger.info(f"⏱️ BRIDGE TOTAL: {endpoint} completed in {overall_duration:.3f}s")
+                        
+                        return response_data
+                    except json.JSONDecodeError as json_error:
+                        bridge_logger.error(f"❌ JSON DECODE ERROR: {url} - {json_error}")
+                        bridge_logger.error(f"📄 RAW RESPONSE: {response.text[:200]}...")
+                        raise json_error
                     
                 except requests.exceptions.RequestException as e:
                     last_error = e
+                    request_duration = time.time() - request_start_time
+                    
+                    # Log the failed attempt
+                    bridge_logger.warning(f"❌ BRIDGE FAILED: {url} - {str(e)}")
+                    timing_logger.info(f"⏱️ BRIDGE FAILED: {url} took {request_duration:.3f}s")
                     logger.debug(f"Failed to connect to {url}: {e}")
                     continue
         
-        # Generate comprehensive error message
+        # Log final failure and generate comprehensive error message
+        overall_duration = time.time() - overall_start_time
+        bridge_logger.error(f"💥 BRIDGE TOTAL FAILURE: All attempts failed after {overall_duration:.3f}s")
+        bridge_logger.error(f"🔍 ATTEMPTED URLs: {attempted_urls}")
+        
         error_msg = self._generate_connection_error_message(attempted_urls, last_error)
+        bridge_logger.error(f"📋 FINAL ERROR: {error_msg}")
         raise ConnectionError(error_msg)
     
     def _generate_connection_error_message(self, attempted_urls: List[str], last_error: Exception) -> str:
@@ -650,5 +692,57 @@ class Fusion360Manager:
             Status information from the bridge
         """
         return self.send_command_to_fusion360("/status", "GET")
+    
+    def create_extrusion(self, sketch_name: str, distance: float, direction: str = "positive", operation: str = "new") -> Dict[str, Any]:
+        """
+        Extrude a sketch to create 3D geometry.
+        
+        Args:
+            sketch_name: Name of the sketch to extrude
+            distance: Extrusion distance in mm
+            direction: Extrusion direction ("positive", "negative", "both")
+            operation: Operation type ("new", "join", "cut", "intersect")
+            
+        Returns:
+            Response from Fusion 360 with extrusion details
+        """
+        data = {
+            "sketch_name": sketch_name,
+            "distance": distance,
+            "direction": direction,
+            "operation": operation
+        }
+        return self.send_command_to_fusion360("/extrude/sketch", "POST", data)
+    
+    def list_bodies(self) -> Dict[str, Any]:
+        """
+        List all bodies in the active design.
+        
+        Returns:
+            Response from Fusion 360 with body list
+        """
+        return self.send_command_to_fusion360("/bodies", "GET")
+    
+    def get_body_info(self, body_name: str) -> Dict[str, Any]:
+        """
+        Get detailed information about a specific body.
+        
+        Args:
+            body_name: Name of the body to analyze
+            
+        Returns:
+            Response from Fusion 360 with body information
+        """
+        data = {"body_name": body_name}
+        return self.send_command_to_fusion360("/body/info", "POST", data)
+    
+    def debug_test(self) -> Dict[str, Any]:
+        """
+        Test basic Fusion 360 API connectivity.
+        
+        Returns:
+            Response from Fusion 360 with debug information
+        """
+        return self.send_command_to_fusion360("/debug/test", "GET")
 
 

@@ -1,4 +1,4 @@
-# Fusion 360 MCP Server
+# Fusion 360 MCP Server (not working just yet)
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Version](https://img.shields.io/badge/version-2.0.0-green.svg)](https://github.com/ulf-p/fusion360-mcp)
@@ -85,6 +85,11 @@ npx @modelcontextprotocol/inspector python fusion360_mcp_server.py
 # Or test bridge directly
 curl http://localhost:18080/status
 ```
+
+### 5. Connect to Claude Desktop
+
+
+
 
 ## 🛠️ Usage Examples
 
